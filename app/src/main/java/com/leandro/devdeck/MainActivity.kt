@@ -19,7 +19,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -47,7 +52,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +66,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,6 +97,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -125,23 +135,137 @@ private val presets = listOf("Charles" to 8888, "Proxyman" to 9090, "mitmproxy" 
 
 private data class Probe(val ok: Boolean, val ms: Long)
 
+private enum class Tab(val label: String, val subtitle: String, val icon: Int) {
+    Proxy("Proxy", "Proxy HTTP global", R.drawable.ic_nav_proxy),
+    System("Sistema", "Configurações do sistema", R.drawable.ic_nav_system),
+}
+
 @Composable
 private fun DeckScreen(canWrite: Boolean) {
+    var tab by rememberSaveable { mutableStateOf(Tab.Proxy) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Palette.Bg, Palette.BgEnd)))
+            .drawBehind {
+                drawCircle(
+                    Brush.radialGradient(listOf(Palette.Violet.copy(alpha = 0.22f), Color.Transparent), Offset.Zero, size.width),
+                    size.width, Offset.Zero,
+                )
+            },
+    ) {
+        AnimatedContent(tab, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "tab") { page ->
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    // Outside the scroll: content must not slide under the status bar; it may under the gesture bar.
+                    .statusBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .imePadding()
+                    // Room for the floating navigation bar.
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column {
+                    Text("DevDeck", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, color = Palette.Text)
+                    Text(page.subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.Muted)
+                }
+                if (!canWrite) PermissionCard(LocalContext.current.packageName)
+                when (page) {
+                    Tab.Proxy -> ProxyPage(canWrite)
+                    Tab.System -> {
+                        SystemSection(canWrite)
+                        AddTileButton(PrivateDnsTileService::class.java, R.string.tile_dns_label, R.drawable.ic_dns)
+                    }
+                }
+            }
+        }
+        // Content fades out under the floating bar instead of showing around it.
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(140.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Palette.BgEnd, Palette.BgEnd))),
+        )
+        PillNavBar(
+            selected = tab,
+            onSelect = { tab = it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        )
+    }
+}
+
+/** Unselected items are bare icons; the selected one grows into a pill with its label. */
+@Composable
+private fun PillNavBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(Palette.Card)
+            .border(1.dp, Palette.Stroke, CircleShape)
+            .padding(8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tab.entries.forEach { tab ->
+            val active = tab == selected
+            val background by animateColorAsState(if (active) Palette.Indigo else Color.Transparent, label = "pill")
+            val tint by animateColorAsState(if (active) Color.White else Palette.Muted, label = "tint")
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(background)
+                    .clickable {
+                        if (!active) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onSelect(tab)
+                    }
+                    .animateContentSize(spring(dampingRatio = 0.75f, stiffness = 500f))
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Icon(painterResource(tab.icon), contentDescription = tab.label, tint = tint, modifier = Modifier.size(24.dp))
+                if (active) {
+                    Spacer(Modifier.width(10.dp))
+                    Text(tab.label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddTileButton(service: Class<*>, label: Int, icon: Int) {
+    if (Build.VERSION.SDK_INT < 33) return
+    val context = LocalContext.current
+    FilledTonalButton(
+        onClick = {
+            context.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                ComponentName(context, service),
+                context.getString(label),
+                Icon.createWithResource(context, icon),
+                context.mainExecutor,
+            ) {}
+        },
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+    ) { Text("Adicionar bloco \"${context.getString(label)}\"") }
+}
+
+@Composable
+private fun ProxyPage(canWrite: Boolean) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     // The tile and the notification change the setting too, so the screen follows the setting, not its own state.
-    var current by remember { mutableStateOf(Proxy.current(context)) }
-    DisposableEffect(Unit) {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                current = Proxy.current(context)
-            }
-        }
-        context.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.HTTP_PROXY), false, observer)
-        onDispose { context.contentResolver.unregisterContentObserver(observer) }
-    }
+    val current = rememberGlobalSetting(Settings.Global.HTTP_PROXY) { Proxy.current(context) }
 
     val localIp = remember { Proxy.localIp(context) }
     var host by remember {
@@ -182,161 +306,112 @@ private fun DeckScreen(canWrite: Boolean) {
         }
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Palette.Bg, Palette.BgEnd)))
-            .drawBehind {
-                drawCircle(
-                    Brush.radialGradient(listOf(Palette.Violet.copy(alpha = 0.22f), Color.Transparent), Offset.Zero, size.width),
-                    size.width, Offset.Zero,
-                )
-            },
-    ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .systemBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column {
-                Text("DevDeck", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, color = Palette.Text)
-                Text("Proxy HTTP global", style = MaterialTheme.typography.bodyMedium, color = Palette.Muted)
-            }
-
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                PowerOrb(on = on, enabled = canWrite && (on || valid), onClick = ::toggle)
-                StatusPill(on)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    current ?: if (valid) address else "Defina o endereço abaixo",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 16.sp,
-                    color = if (on) Palette.Text else Palette.Muted,
-                )
-                AnimatedVisibility(on && valid && current != address) {
-                    TextButton(onClick = { Proxy.enable(context) }) { Text("Aplicar $address") }
-                }
-            }
-
-            if (!canWrite) PermissionCard(context.packageName)
-
-            Section("Destino") {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = host,
-                        onValueChange = { host = it },
-                        label = { Text("IP do Mac") },
-                        placeholder = { Text("192.168.0.10") },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = port,
-                        onValueChange = { port = it.filter(Char::isDigit).take(5) },
-                        label = { Text("Porta") },
-                        singleLine = true,
-                        isError = port.isNotEmpty() && portNumber == null,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.width(104.dp),
-                    )
-                }
-                if (localIp != null) {
-                    Text("Este aparelho: $localIp", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    presets.forEach { (name, preset) ->
-                        FilterChip(
-                            selected = portNumber == preset,
-                            onClick = { port = preset.toString() },
-                            label = { Text(name) },
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                    }
-                }
-            }
-
-            Section("Conexão") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        val result = probe
-                        val (dot, text) = when {
-                            probing -> Palette.Amber to "Testando…"
-                            result == null -> Palette.Muted to "Não testado"
-                            result.ok -> Palette.Green to "Respondendo em ${result.ms} ms"
-                            else -> Palette.Red to "Sem resposta"
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
-                            Spacer(Modifier.width(10.dp))
-                            Text(text, color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
-                        }
-                        Text(
-                            "Confira se o Charles está aberto no Mac",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Palette.Muted,
-                            modifier = Modifier.padding(start = 20.dp, top = 2.dp),
-                        )
-                    }
-                    OutlinedButton(
-                        enabled = valid && !probing,
-                        onClick = {
-                            probing = true
-                            scope.launch {
-                                var ok = false
-                                val ms = withContext(Dispatchers.IO) {
-                                    measureTimeMillis { ok = Proxy.reachable(hostText, portNumber!!) }
-                                }
-                                probe = Probe(ok, ms)
-                                probing = false
-                            }
-                        },
-                    ) { Text("Testar") }
-                }
-            }
-
-            Section("Proteção") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Desligar automaticamente", color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "Ao trocar de rede, desliga o proxy se ele não responder",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Palette.Muted,
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Switch(checked = autoOff, onCheckedChange = {
-                        autoOff = it
-                        Prefs.setAutoOff(context, it)
-                        Proxy.sync(context)
-                    })
-                }
-            }
-
-            if (Build.VERSION.SDK_INT >= 33) {
-                FilledTonalButton(
-                    onClick = {
-                        context.getSystemService(StatusBarManager::class.java).requestAddTileService(
-                            ComponentName(context, ProxyTileService::class.java),
-                            context.getString(R.string.tile_label),
-                            Icon.createWithResource(context, R.drawable.ic_tile),
-                            context.mainExecutor,
-                        ) {}
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                ) { Text("Adicionar bloco às Configurações rápidas") }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            PowerOrb(on = on, enabled = canWrite && (on || valid), onClick = ::toggle)
+            StatusPill(on)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                current ?: if (valid) address else "Defina o endereço abaixo",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 16.sp,
+                color = if (on) Palette.Text else Palette.Muted,
+            )
+            AnimatedVisibility(on && valid && current != address) {
+                TextButton(onClick = { Proxy.enable(context) }) { Text("Aplicar $address") }
             }
         }
+
+        Section("Destino") {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text("IP do proxy") },
+                    placeholder = { Text("192.168.0.10") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { port = it.filter(Char::isDigit).take(5) },
+                    label = { Text("Porta") },
+                    singleLine = true,
+                    isError = port.isNotEmpty() && portNumber == null,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.width(104.dp),
+                )
+            }
+            if (localIp != null) {
+                Text("Este aparelho: $localIp", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                presets.forEach { (name, preset) ->
+                    FilterChip(
+                        selected = portNumber == preset,
+                        onClick = { port = preset.toString() },
+                        label = { Text(name) },
+                        shape = RoundedCornerShape(10.dp),
+                    )
+                }
+            }
+        }
+
+        Section("Conexão") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    val result = probe
+                    val (dot, text) = when {
+                        probing -> Palette.Amber to "Testando…"
+                        result == null -> Palette.Muted to "Não testado"
+                        result.ok -> Palette.Green to "Respondendo em ${result.ms} ms"
+                        else -> Palette.Red to "Sem resposta"
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+                        Spacer(Modifier.width(10.dp))
+                        Text(text, color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    Text(
+                        "Confira se o proxy está aberto no computador",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Palette.Muted,
+                        modifier = Modifier.padding(start = 20.dp, top = 2.dp),
+                    )
+                }
+                OutlinedButton(
+                    enabled = valid && !probing,
+                    onClick = {
+                        probing = true
+                        scope.launch {
+                            var ok = false
+                            val ms = withContext(Dispatchers.IO) {
+                                measureTimeMillis { ok = Proxy.reachable(hostText, portNumber!!) }
+                            }
+                            probe = Probe(ok, ms)
+                            probing = false
+                        }
+                    },
+                ) { Text("Testar") }
+            }
+        }
+
+        Section("Proteção") {
+            SettingRow("Desligar automaticamente", "Desliga o proxy quando ele para de responder") {
+                Switch(checked = autoOff, onCheckedChange = {
+                    autoOff = it
+                    Prefs.setAutoOff(context, it)
+                    Proxy.sync(context)
+                })
+            }
+        }
+
+        AddTileButton(ProxyTileService::class.java, R.string.tile_label, R.drawable.ic_tile)
     }
 }
 
@@ -412,7 +487,7 @@ private fun PermissionCard(packageName: String) {
     val command = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
     Section("Permissão necessária", accent = Palette.Amber) {
         Text(
-            "Uma única vez, com o aparelho conectado ao Mac:",
+            "Uma única vez, com o aparelho conectado ao computador:",
             color = Palette.Text,
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -451,4 +526,91 @@ private fun Section(title: String, accent: Color = Palette.Muted, content: @Comp
         Text(title.uppercase(), color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
         content()
     }
+}
+
+@Composable
+private fun SystemSection(canWrite: Boolean) {
+    val context = LocalContext.current
+
+    @Composable
+    fun ToggleRow(toggle: Toggle) {
+        val on = rememberGlobalSetting(toggle.key) { toggle.isOn(context) }
+        SettingRow(toggle.title, toggle.description) {
+            Switch(checked = on, enabled = canWrite, onCheckedChange = { toggle.set(context, it) })
+        }
+    }
+
+    Section("Rede") {
+        // Unset means the system default, "Automático".
+        val mode = rememberGlobalSetting(Toggles.privateDns.key) {
+            Settings.Global.getString(context.contentResolver, Toggles.privateDns.key) ?: "opportunistic"
+        }
+        val provider = remember { Toggles.privateDnsProvider(context) }
+        val modes = listOfNotNull("Desativado" to "off", "Automático" to "opportunistic", provider?.let { "Provedor" to "hostname" })
+        Column {
+            Text(Toggles.privateDns.title, color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                Toggles.privateDns.description + (provider?.let { ". Provedor: $it" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = Palette.Muted,
+            )
+        }
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            modes.forEachIndexed { index, (label, value) ->
+                SegmentedButton(
+                    selected = mode == value,
+                    onClick = { Toggles.setPrivateDnsMode(context, value) },
+                    enabled = canWrite,
+                    shape = SegmentedButtonDefaults.itemShape(index, modes.size),
+                ) { Text(label) }
+            }
+        }
+    }
+    Section("Depuração") {
+        ToggleRow(Toggles.adbWifi)
+        ToggleRow(Toggles.stayAwake)
+    }
+    Section("Animações") {
+        val scale = rememberGlobalSetting(Settings.Global.ANIMATOR_DURATION_SCALE) { Toggles.animationScale(context) }
+        Text("Janelas, transições e animadores", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            Toggles.animationScales.forEachIndexed { index, option ->
+                SegmentedButton(
+                    selected = scale == option,
+                    onClick = { Toggles.setAnimationScale(context, option) },
+                    enabled = canWrite,
+                    shape = SegmentedButtonDefaults.itemShape(index, Toggles.animationScales.size),
+                ) { Text(option.toString().removeSuffix(".0").replace('.', ',') + "x") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, description: String, trailing: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+        }
+        Spacer(Modifier.width(12.dp))
+        trailing()
+    }
+}
+
+/** Reads a `Settings.Global` value and follows its changes, wherever they come from (tile, notification, adb). */
+@Composable
+private fun <T> rememberGlobalSetting(key: String, read: () -> T): T {
+    val context = LocalContext.current
+    var value by remember(key) { mutableStateOf(read()) }
+    DisposableEffect(key) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                value = read()
+            }
+        }
+        context.contentResolver.registerContentObserver(Settings.Global.getUriFor(key), false, observer)
+        onDispose { context.contentResolver.unregisterContentObserver(observer) }
+    }
+    return value
 }

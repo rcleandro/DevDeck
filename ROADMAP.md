@@ -36,19 +36,24 @@ O motivo do app existir: ligar/desligar o proxy do Charles sem entrar nas config
 - ⬜ Validar: tile ligando o proxy com o app em segundo plano (o serviço sobe?)
 - ⬜ Validar no aparelho: Android 10, 13 e 15+
 
-## Fase 2 — Toggles de sistema ⬜
+## Fase 2 — Toggles de sistema ✅
 
-Mesma permissão `WRITE_SECURE_SETTINGS`. Cada toggle vira uma linha na tela principal e, se fizer sentido, um bloco
-próprio nas Configurações rápidas.
+Mesma permissão `WRITE_SECURE_SETTINGS`. Validado no razr 60 (Android 16): cada toggle grava e o sistema aplica na hora.
 
-- ⬜ DNS privado: desligado / automático (`private_dns_mode`) — atrapalha interceptação e mock de host
-- ⬜ Escala de animações: 0x / 1x / 5x (as três chaves `*_ANIMATION_SCALE` / `ANIMATOR_DURATION_SCALE`)
-- 🔬 Não manter atividades (`ALWAYS_FINISH_ACTIVITIES`) — confirmar que o sistema aplica sem reiniciar
-- ⬜ Manter tela ligada enquanto carrega (`STAY_ON_WHILE_PLUGGED_IN`)
-- ⬜ Depuração sem fio (`adb_wifi_enabled`)
-- ⬜ Reorganizar a tela: proxy como card principal, toggles em lista abaixo
+- ✅ DNS privado (`private_dns_mode`): seletor Desativado / Automático (padrão de fábrica) / Provedor (só se houver
+  um configurado). Importa para DNS Spoofing do proxy ou DNS local, não para o proxy HTTP (quem resolve o DNS é o proxy)
+- ✅ Bloco de DNS privado: alterna entre desativado e o último modo usado
+- ✅ Escala de animações: 0x / 0,5x / 1x / 5x (as três chaves de animação de uma vez)
+- ✅ Manter tela ligada enquanto carrega (`STAY_ON_WHILE_PLUGGED_IN` = 7: AC, USB e sem fio)
+- ✅ Depuração sem fio (`adb_wifi_enabled`)
+- ✅ Navegação inferior em pílula (aba ativa com ícone + nome): abas Proxy e Sistema. Cada fase nova entra como
+  um item do `enum Tab`
+- ✅ Aba Sistema em seções Rede / Depuração / Animações; os valores acompanham mudanças feitas fora do app (tile, adb)
+- ❌ Não manter atividades: movido para o backlog (ver Decisões)
 
 ## Fase 3 — Idioma e fonte ⬜
+
+Nova aba "Idioma".
 
 - 🔬 Idioma por app (Android 13+): `LocaleManager.setApplicationLocales(pacote, ...)` é `@SystemApi` e exige
   `CHANGE_CONFIGURATION`. Spike: testar se é acessível. Plano B: abrir `Settings.ACTION_APP_LOCALE_SETTINGS`
@@ -58,10 +63,14 @@ próprio nas Configurações rápidas.
 
 ## Fase 4 — Deep links ⬜
 
+Nova aba "Links".
+
 - ⬜ Lista salva de deep links (nome + URI + pacote alvo opcional)
 - ⬜ Disparar com um toque, importar/exportar a lista em JSON
 
 ## Fase 5 — Logcat no aparelho ⬜
+
+Nova aba "Logcat".
 
 - ⬜ Permissão `READ_LOGS` via `pm grant`
 - ⬜ Visualizador filtrado por pacote e nível, com busca e compartilhar
@@ -70,6 +79,8 @@ próprio nas Configurações rápidas.
 
 ## Backlog (sem fase)
 
+- 🔬 Não manter atividades: exige `SET_ALWAYS_FINISH` (concedível via adb) + `IActivityManager.setAlwaysFinish` por
+  reflexão, que esbarra na restrição de APIs ocultas
 - Descobrir o IP do Mac automaticamente (mDNS / broadcast)
 - Proxy restrito a um SSID (exige permissão de localização; o watchdog já cobre o caso principal)
 - Desligar o proxy por tempo (timer)
@@ -91,6 +102,7 @@ próprio nas Configurações rápidas.
 | 2026-10-27 | ~~Watchdog com `registerNetworkCallback(PendingIntent)`~~ | Descartado: só dispara quando surge rede nova; fechar o Charles ou cair do Wi-Fi com 4G já ativo não gera evento |
 | 2026-10-27 | Watchdog como serviço em primeiro plano (`specialUse`) com polling de 15 s | Cobre todos os casos; o serviço é dono da notificação que já existia |
 | 2026-10-27 | Tema só escuro | Ferramenta de dev; o brilho do botão é o design |
+| 2026-10-27 | Fora da fase 2: "Não manter atividades" | Gravar `always_finish_activities` não tem efeito até reiniciar: o ActivityManager só lê no boot (testado no Android 16) |
 | 2026-10-27 | Nome DevDeck | Cabe toggles, atalhos e ferramentas (deep links, logcat) |
 
 ## Riscos

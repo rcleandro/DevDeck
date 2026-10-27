@@ -12,6 +12,7 @@ object Palette {
     val Stroke = Color(0x14FFFFFF)
     val Cyan = Color(0xFF22D3EE)
     val Violet = Color(0xFF8B5CF6)
+    val Indigo = Color(0xFF6340E8)
     val Green = Color(0xFF34D399)
     val Red = Color(0xFFF87171)
     val Amber = Color(0xFFFBBF24)
