@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">DevDeck</string>
+    <string name="tile_label">Proxy</string>
+</resources>
