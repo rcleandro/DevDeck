@@ -1,12 +1,12 @@
 package com.leandro.devdeck
 
 import android.content.Context
+import android.net.Uri
 import android.provider.Settings
 import android.service.quicksettings.Tile
-import android.service.quicksettings.TileService
 
 /**
- * A `Settings.Global` key flipped with WRITE_SECURE_SETTINGS. Turning it off remembers the value it had, so turning it
+ * A `Settings.Global` (or, with [secure], `Settings.Secure`) key flipped with WRITE_SECURE_SETTINGS. Turning it off remembers the value it had, so turning it
  * back on restores it (e.g. private DNS in hostname mode) instead of forcing [on].
  */
 class Toggle(
@@ -17,8 +17,18 @@ class Toggle(
     private val off: String,
     // What the system assumes while the key has never been written.
     private val unset: String = off,
+    private val secure: Boolean = false,
 ) {
-    fun isOn(context: Context) = (Settings.Global.getString(context.contentResolver, key) ?: unset) != off
+    val uri: Uri = if (secure) Settings.Secure.getUriFor(key) else Settings.Global.getUriFor(key)
+
+    private fun get(context: Context) =
+        if (secure) Settings.Secure.getString(context.contentResolver, key) else Settings.Global.getString(context.contentResolver, key)
+
+    private fun put(context: Context, value: String) {
+        if (secure) Settings.Secure.putString(context.contentResolver, key, value) else Settings.Global.putString(context.contentResolver, key, value)
+    }
+
+    fun isOn(context: Context) = (get(context) ?: unset) != off
 
     fun set(context: Context, enabled: Boolean) {
         if (!Proxy.canWrite(context)) return
@@ -26,11 +36,10 @@ class Toggle(
         val value = if (enabled) {
             prefs.getString(key, null) ?: on
         } else {
-            Settings.Global.getString(context.contentResolver, key)?.takeIf { it != off }
-                ?.let { prefs.edit().putString(key, it).apply() }
+            get(context)?.takeIf { it != off }?.let { prefs.edit().putString(key, it).apply() }
             off
         }
-        Settings.Global.putString(context.contentResolver, key, value)
+        put(context, value)
     }
 }
 
@@ -51,10 +60,31 @@ object Toggles {
         Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "Tela ligada carregando", "Não apaga enquanto estiver no cabo",
         on = "7", off = "0", // 7 = AC | USB | wireless
     )
+    // Accessibility services observe these keys, so the change shows at once in every app.
+    val highTextContrast = Toggle(
+        "high_text_contrast_enabled", "Texto em alto contraste", "Contorno nos textos de todos os apps",
+        on = "1", off = "0", secure = true,
+    )
+    val colorInversion = Toggle(
+        "accessibility_display_inversion_enabled", "Inversão de cores", "Inverte as cores da tela inteira",
+        on = "1", off = "0", secure = true,
+    )
+    val adbUsb = Toggle(
+        Settings.Global.ADB_ENABLED, "Depuração USB", "Desligar derruba o adb conectado por cabo",
+        on = "1", off = "0",
+    )
     val adbWifi = Toggle(
         "adb_wifi_enabled", "Depuração sem fio", "Desligar derruba o adb conectado por Wi-Fi",
         on = "1", off = "0",
     )
+
+    val fontScales = listOf(0.85f, 1f, 1.3f, 2f)
+
+    fun fontScale(context: Context) = Settings.System.getFloat(context.contentResolver, Settings.System.FONT_SCALE, 1f)
+
+    fun setFontScale(context: Context, scale: Float) {
+        if (Proxy.canWrite(context)) Settings.System.putFloat(context.contentResolver, Settings.System.FONT_SCALE, scale)
+    }
 
     val animationScales = listOf(0f, 0.5f, 1f, 5f)
 
@@ -72,8 +102,11 @@ object Toggles {
 }
 
 /** Quick Settings tile for one [Toggle]. */
-abstract class ToggleTileService(private val toggle: Toggle) : TileService() {
-    override fun onStartListening() = render()
+abstract class ToggleTileService(private val toggle: Toggle) : TrackedTileService() {
+    override fun onStartListening() {
+        super.onStartListening()
+        render()
+    }
 
     override fun onClick() {
         toggle.set(this, !toggle.isOn(this))

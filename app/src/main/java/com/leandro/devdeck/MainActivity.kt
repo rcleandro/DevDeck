@@ -5,6 +5,8 @@ import android.app.StatusBarManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.SharedPreferences
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.drawable.Icon
@@ -55,11 +57,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -113,6 +118,7 @@ import kotlin.system.measureTimeMillis
 class MainActivity : ComponentActivity() {
     // Refreshed on resume: the permission is granted from the Mac while the app is open.
     private val canWrite = mutableStateOf(false)
+    private val canChangeLanguage = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -120,12 +126,13 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        setContent { DeckTheme { DeckScreen(canWrite.value) } }
+        setContent { DeckTheme { DeckScreen(canWrite.value, canChangeLanguage.value) } }
     }
 
     override fun onResume() {
         super.onResume()
         canWrite.value = Proxy.canWrite(this)
+        canChangeLanguage.value = Build.VERSION.SDK_INT >= 33 && AppLocales.canChange(this)
         // Restarts the watchdog when it could not start from the background (tile, boot).
         Proxy.sync(this)
     }
@@ -138,10 +145,15 @@ private data class Probe(val ok: Boolean, val ms: Long)
 private enum class Tab(val label: String, val subtitle: String, val icon: Int) {
     Proxy("Proxy", "Proxy HTTP global", R.drawable.ic_nav_proxy),
     System("Sistema", "Configurações do sistema", R.drawable.ic_nav_system),
+    Language("Idioma", "Idioma por app", R.drawable.ic_nav_language),
+    Links("Links", "Deep links", R.drawable.ic_nav_links),
 }
 
+// Per-app language needs Android 13.
+private val tabs = Tab.entries.filter { it != Tab.Language || Build.VERSION.SDK_INT >= 33 }
+
 @Composable
-private fun DeckScreen(canWrite: Boolean) {
+private fun DeckScreen(canWrite: Boolean, canChangeLanguage: Boolean) {
     var tab by rememberSaveable { mutableStateOf(Tab.Proxy) }
     Box(
         Modifier
@@ -155,31 +167,44 @@ private fun DeckScreen(canWrite: Boolean) {
             },
     ) {
         AnimatedContent(tab, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "tab") { page ->
-            Column(
+            val packageName = LocalContext.current.packageName
+            val missing = listOfNotNull(
+                Manifest.permission.WRITE_SECURE_SETTINGS.takeUnless { canWrite },
+                Manifest.permission.CHANGE_CONFIGURATION.takeIf { page == Tab.Language && !canChangeLanguage },
+            )
+            val language = if (page == Tab.Language && Build.VERSION.SDK_INT >= 33) rememberLanguageState() else null
+            val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            // Lazy: the language tab lists every installed app.
+            LazyColumn(
                 Modifier
                     .fillMaxSize()
-                    // Outside the scroll: content must not slide under the status bar; it may under the gesture bar.
+                    // Outside the list: content must not slide under the status bar; it may under the gesture bar.
                     .statusBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .imePadding()
-                    // Room for the floating navigation bar.
-                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .imePadding(),
+                // Room for the floating navigation bar.
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp + navigationBar),
+                verticalArrangement = Arrangement.spacedBy(if (language != null) 6.dp else 16.dp),
             ) {
-                Column {
-                    Text("DevDeck", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, color = Palette.Text)
-                    Text(page.subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.Muted)
-                }
-                if (!canWrite) PermissionCard(LocalContext.current.packageName)
-                when (page) {
-                    Tab.Proxy -> ProxyPage(canWrite)
-                    Tab.System -> {
-                        SystemSection(canWrite)
-                        AddTileButton(PrivateDnsTileService::class.java, R.string.tile_dns_label, R.drawable.ic_dns)
+                item {
+                    Column {
+                        Text("DevDeck", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, color = Palette.Text)
+                        Text(page.subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.Muted)
                     }
                 }
+                if (missing.isNotEmpty()) item { PermissionCard(packageName, missing) }
+                when (page) {
+                    Tab.Proxy -> item { ProxyPage(canWrite) }
+                    Tab.System -> item {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            SystemSection(canWrite)
+                            AddTileButton(PrivateDnsTileService::class.java, R.string.tile_dns_label, R.drawable.ic_dns)
+                        }
+                    }
+                    Tab.Language -> language?.let { languageItems(it) }
+                    Tab.Links -> item { LinksPage() }
+                }
             }
+            if (language != null) LanguageSheet(language, canChangeLanguage)
         }
         // Content fades out under the floating bar instead of showing around it.
         Box(
@@ -214,7 +239,7 @@ private fun PillNavBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifie
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tab.entries.forEach { tab ->
+        tabs.forEach { tab ->
             val active = tab == selected
             val background by animateColorAsState(if (active) Palette.Indigo else Color.Transparent, label = "pill")
             val tint by animateColorAsState(if (active) Color.White else Palette.Muted, label = "tint")
@@ -244,6 +269,17 @@ private fun PillNavBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifie
 private fun AddTileButton(service: Class<*>, label: Int, icon: Int) {
     if (Build.VERSION.SDK_INT < 33) return
     val context = LocalContext.current
+    // Follows the tile's own added/removed callbacks, which may arrive while this screen is open.
+    var added by remember { mutableStateOf(Tiles.isAdded(context, service)) }
+    DisposableEffect(service) {
+        val prefs = Tiles.prefs(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == service.name) added = Tiles.isAdded(context, service)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    if (added) return
     FilledTonalButton(
         onClick = {
             context.getSystemService(StatusBarManager::class.java).requestAddTileService(
@@ -251,7 +287,11 @@ private fun AddTileButton(service: Class<*>, label: Int, icon: Int) {
                 context.getString(label),
                 Icon.createWithResource(context, icon),
                 context.mainExecutor,
-            ) {}
+            ) { result ->
+                if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+                    result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
+                ) Tiles.setAdded(context, service, true)
+            }
         },
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -482,9 +522,9 @@ private fun StatusPill(on: Boolean) {
 }
 
 @Composable
-private fun PermissionCard(packageName: String) {
+private fun PermissionCard(packageName: String, permissions: List<String>) {
     val context = LocalContext.current
-    val command = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
+    val command = permissions.joinToString("\n") { "adb shell pm grant $packageName $it" }
     Section("Permissão necessária", accent = Palette.Amber) {
         Text(
             "Uma única vez, com o aparelho conectado ao computador:",
@@ -512,7 +552,7 @@ private fun PermissionCard(packageName: String) {
 }
 
 @Composable
-private fun Section(title: String, accent: Color = Palette.Muted, content: @Composable ColumnScope.() -> Unit) {
+fun Section(title: String, accent: Color = Palette.Muted, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     Column(
         Modifier
@@ -533,11 +573,16 @@ private fun SystemSection(canWrite: Boolean) {
     val context = LocalContext.current
 
     @Composable
-    fun ToggleRow(toggle: Toggle) {
-        val on = rememberGlobalSetting(toggle.key) { toggle.isOn(context) }
-        SettingRow(toggle.title, toggle.description) {
-            Switch(checked = on, enabled = canWrite, onCheckedChange = { toggle.set(context, it) })
+    fun ToggleRow(toggle: Toggle, blockedReason: String? = null) {
+        val on = rememberSetting(toggle.uri) { toggle.isOn(context) }
+        SettingRow(toggle.title, blockedReason ?: toggle.description, if (blockedReason != null) Palette.Amber else Palette.Muted) {
+            Switch(checked = on, enabled = canWrite && blockedReason == null, onCheckedChange = { toggle.set(context, it) })
         }
+    }
+
+    // adb, wireless included, is switched off together with developer options.
+    val developerOptions = rememberGlobalSetting(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED) {
+        Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
     }
 
     Section("Rede") {
@@ -567,49 +612,95 @@ private fun SystemSection(canWrite: Boolean) {
         }
     }
     Section("Depuração") {
-        ToggleRow(Toggles.adbWifi)
+        val blocked = "Requer opções do desenvolvedor".takeUnless { developerOptions }
+        ToggleRow(Toggles.adbUsb, blocked)
+        ToggleRow(Toggles.adbWifi, blocked)
         ToggleRow(Toggles.stayAwake)
+    }
+    Section("Acessibilidade") {
+        ToggleRow(Toggles.highTextContrast)
+        ToggleRow(Toggles.colorInversion)
+        val scale = rememberSetting(Settings.System.getUriFor(Settings.System.FONT_SCALE)) { Toggles.fontScale(context) }
+        Column {
+            Text("Tamanho da fonte", color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
+            Text("Texto em todo o aparelho", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+        }
+        ScaleButtons(Toggles.fontScales, scale, canWrite) { Toggles.setFontScale(context, it) }
     }
     Section("Animações") {
         val scale = rememberGlobalSetting(Settings.Global.ANIMATOR_DURATION_SCALE) { Toggles.animationScale(context) }
         Text("Janelas, transições e animadores", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            Toggles.animationScales.forEachIndexed { index, option ->
-                SegmentedButton(
-                    selected = scale == option,
-                    onClick = { Toggles.setAnimationScale(context, option) },
-                    enabled = canWrite,
-                    shape = SegmentedButtonDefaults.itemShape(index, Toggles.animationScales.size),
-                ) { Text(option.toString().removeSuffix(".0").replace('.', ',') + "x") }
+        ScaleButtons(Toggles.animationScales, scale, canWrite) { Toggles.setAnimationScale(context, it) }
+    }
+    Section("Atalhos") {
+        listOf(
+            "Opções do desenvolvedor" to Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+            "Wi-Fi" to Settings.ACTION_WIFI_SETTINGS,
+            "Data e hora" to Settings.ACTION_DATE_SETTINGS,
+            "Idioma do sistema" to Settings.ACTION_LOCALE_SETTINGS,
+            "Acessibilidade" to Settings.ACTION_ACCESSIBILITY_SETTINGS,
+        ).forEach { (label, action) ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { context.startActivity(Intent(action)) }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, color = Palette.Text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text("›", color = Palette.Muted, fontSize = 22.sp)
             }
         }
     }
 }
 
 @Composable
-private fun SettingRow(title: String, description: String, trailing: @Composable () -> Unit) {
+private fun ScaleButtons(options: List<Float>, selected: Float, enabled: Boolean, onSelect: (Float) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = selected == option,
+                onClick = { onSelect(option) },
+                enabled = enabled,
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+            ) { Text(option.toString().removeSuffix(".0").replace('.', ',') + "x") }
+        }
+    }
+}
+
+@Composable
+fun SettingRow(
+    title: String,
+    description: String,
+    descriptionColor: Color = Palette.Muted,
+    trailing: @Composable () -> Unit,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = descriptionColor)
         }
         Spacer(Modifier.width(12.dp))
         trailing()
     }
 }
 
-/** Reads a `Settings.Global` value and follows its changes, wherever they come from (tile, notification, adb). */
 @Composable
-private fun <T> rememberGlobalSetting(key: String, read: () -> T): T {
+private fun <T> rememberGlobalSetting(key: String, read: () -> T): T = rememberSetting(Settings.Global.getUriFor(key), read)
+
+/** Reads a setting and follows its changes, wherever they come from (tile, notification, adb). */
+@Composable
+private fun <T> rememberSetting(uri: android.net.Uri, read: () -> T): T {
     val context = LocalContext.current
-    var value by remember(key) { mutableStateOf(read()) }
-    DisposableEffect(key) {
+    var value by remember(uri) { mutableStateOf(read()) }
+    DisposableEffect(uri) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
                 value = read()
             }
         }
-        context.contentResolver.registerContentObserver(Settings.Global.getUriFor(key), false, observer)
+        context.contentResolver.registerContentObserver(uri, false, observer)
         onDispose { context.contentResolver.unregisterContentObserver(observer) }
     }
     return value
