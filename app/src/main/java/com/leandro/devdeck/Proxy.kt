@@ -14,9 +14,11 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.provider.Settings
 import android.service.quicksettings.TileService
+import android.text.format.DateFormat
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Date
 
 /** The global HTTP proxy (`Settings.Global.HTTP_PROXY`) and everything that follows it: notification, watchdog, tile. */
 object Proxy {
@@ -41,12 +43,17 @@ object Proxy {
         return value.substringBeforeLast(':') to port
     }
 
-    fun enable(context: Context) = write(context, Prefs.address(context))
+    fun enable(context: Context) {
+        Prefs.restartTimer(context)
+        write(context, Prefs.address(context))
+    }
 
-    fun disable(context: Context) = write(context, OFF)
+    fun disable(context: Context) {
+        Prefs.setOffAt(context, 0)
+        write(context, OFF)
+    }
 
-    fun autoOff(context: Context) {
-        val address = current(context)
+    fun autoOff(context: Context, reason: String) {
         disable(context)
         channels(context)
         context.getSystemService(NotificationManager::class.java).notify(
@@ -55,7 +62,7 @@ object Proxy {
                 .setSmallIcon(R.drawable.ic_tile)
                 .setColor(context.getColor(R.color.accent))
                 .setContentTitle("Proxy desligado automaticamente")
-                .setContentText("$address parou de responder")
+                .setContentText(reason)
                 .setContentIntent(openApp(context))
                 .setAutoCancel(true)
                 .build(),
@@ -124,12 +131,15 @@ object Proxy {
             .setSmallIcon(R.drawable.ic_tile)
             .setColor(context.getColor(R.color.accent))
             .setContentTitle("Proxy ativo")
-            .setContentText(address)
+            .setContentText(listOfNotNull(address, offAtText(context)).joinToString(" · "))
             .setOngoing(true)
             .setContentIntent(openApp(context))
             .addAction(Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_tile), "Desligar", off).build())
             .build()
     }
+
+    fun offAtText(context: Context) = Prefs.offAt(context).takeIf { it > 0 }
+        ?.let { "desliga às " + DateFormat.getTimeFormat(context).format(Date(it)) }
 
     fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
         context, 0,
@@ -150,4 +160,13 @@ object Prefs {
         prefs(context).edit().putString("host", host).putInt("port", port).apply()
 
     fun setAutoOff(context: Context, value: Boolean) = prefs(context).edit().putBoolean("autoOff", value).apply()
+
+    // Minutes the proxy stays on before turning itself off (0 = never); offAt is the deadline of the current session.
+    fun timerMinutes(context: Context) = prefs(context).getInt("timerMinutes", 0)
+    fun setTimerMinutes(context: Context, minutes: Int) = prefs(context).edit().putInt("timerMinutes", minutes).apply()
+    fun offAt(context: Context) = prefs(context).getLong("offAt", 0)
+    fun setOffAt(context: Context, at: Long) = prefs(context).edit().putLong("offAt", at).apply()
+
+    fun restartTimer(context: Context) =
+        setOffAt(context, timerMinutes(context).takeIf { it > 0 }?.let { System.currentTimeMillis() + it * 60_000L } ?: 0)
 }

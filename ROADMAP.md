@@ -30,6 +30,8 @@ O motivo do app existir: ligar/desligar o proxy do Charles sem entrar nas config
 - ✅ Watchdog (serviço em primeiro plano, só enquanto o proxy está ligado): testa a cada 15 s e após troca da rede
   padrão; duas falhas seguidas desligam o proxy. Validado no razr 60 (Android 16): desligou em ~10 s
 - ✅ Restaura notificação e watchdog após reiniciar
+- ✅ Timer "Desligar após" (nunca / 15 min / 30 min / 1 h / 2 h): conta desde que o proxy liga (app, bloco ou
+  notificação), mostra "Desliga às HH:mm" na tela e na notificação; o serviço verifica no ciclo de 15 s
 - ✅ Tela principal: botão central, host/porta, presets (Charles 8888, Proxyman 9090, mitmproxy 8080)
 - ✅ Sugestão do IP: preenche o host com o prefixo da sub-rede do aparelho (`192.168.0.`)
 - ✅ Teste de alcance com latência
@@ -48,6 +50,8 @@ Mesma permissão `WRITE_SECURE_SETTINGS`. Validado no razr 60 (Android 16): cada
   um configurado). Importa para DNS Spoofing do proxy ou DNS local, não para o proxy HTTP (quem resolve o DNS é o proxy)
 - ✅ Bloco de DNS privado: alterna entre desativado e o último modo usado
 - ✅ Escala de animações: 0x / 0,5x / 1x / 5x (as três chaves de animação de uma vez)
+- ✅ Data e hora automáticas (`AUTO_TIME`): o detector de hora do sistema aplica na hora; desligada, a data pode ser
+  ajustada à mão para testar expiração e cache
 - ✅ Manter tela ligada enquanto carrega (`STAY_ON_WHILE_PLUGGED_IN` = 7: AC, USB e sem fio)
 - ✅ Depuração USB (`adb_enabled`) e sem fio (`adb_wifi_enabled`): desabilitadas com o aviso "Requer opções do desenvolvedor" quando elas
   estão desligadas (o adb desliga junto)
@@ -108,12 +112,10 @@ Aba "Logcat". Validado no razr 60 (Android 16).
 ## Backlog (sem fase)
 
 - 🔬 Modo demo da barra de status (screenshots limpos): exige conceder `DUMP` via adb
-- Hora automática liga/desliga (`AUTO_TIME`)
 - 🔬 Não manter atividades: exige `SET_ALWAYS_FINISH` (concedível via adb) + `IActivityManager.setAlwaysFinish` por
   reflexão, que esbarra na restrição de APIs ocultas
 - Descobrir o IP do Mac automaticamente (mDNS / broadcast)
 - Proxy restrito a um SSID (exige permissão de localização; o watchdog já cobre o caso principal)
-- Desligar o proxy por tempo (timer)
 - iOS: perfil `.mobileconfig` com proxy por Wi-Fi
 
 ## Fora de escopo

@@ -69,6 +69,10 @@ object Toggles {
         "accessibility_display_inversion_enabled", "Inversão de cores", "Inverte as cores da tela inteira",
         on = "1", off = "0", secure = true,
     )
+    val autoTime = Toggle(
+        Settings.Global.AUTO_TIME, "Data e hora automáticas", "Desligue para mudar a data à mão e testar expiração e cache",
+        on = "1", off = "0",
+    )
     val adbUsb = Toggle(
         Settings.Global.ADB_ENABLED, "Depuração USB", "Desligar derruba o adb conectado por cabo",
         on = "1", off = "0",

@@ -11,8 +11,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Runs only while the proxy is on and owns its notification. Probes the proxy every 15 s and right after the default
- * network changes; two misses in a row turn it off. Polling, because neither closing Charles nor dropping Wi-Fi
- * (with mobile data already up) produces a "new network" event.
+ * network changes; two misses in a row turn it off. Also ends the session when the timer runs out. Polling, because
+ * neither closing Charles nor dropping Wi-Fi (with mobile data already up) produces a "new network" event.
  */
 class ProxyService : Service() {
     private val executor = Executors.newSingleThreadScheduledExecutor()
@@ -44,9 +44,11 @@ class ProxyService : Service() {
 
     private fun check() {
         val (host, port) = Proxy.currentTarget(this) ?: return stopSelf()
+        // The timer rides on the 15 s probe loop: precise enough for minutes, and no alarm to schedule.
+        if (Prefs.offAt(this) in 1..System.currentTimeMillis()) return Proxy.autoOff(this, "O timer terminou")
         if (!Prefs.autoOff(this)) return
         misses = if (Proxy.reachable(host, port)) 0 else misses + 1
-        if (misses >= 2) Proxy.autoOff(this)
+        if (misses >= 2) Proxy.autoOff(this, "$host:$port parou de responder")
     }
 
     override fun onDestroy() {

@@ -142,6 +142,8 @@ class MainActivity : ComponentActivity() {
 
 private val presets = listOf("Charles" to 8888, "Proxyman" to 9090, "mitmproxy" to 8080)
 
+private val timers = listOf(0 to "Nunca", 15 to "15 min", 30 to "30 min", 60 to "1 h", 120 to "2 h")
+
 private data class Probe(val ok: Boolean, val ms: Long)
 
 private enum class Tab(val label: String, val subtitle: String, val icon: Int) {
@@ -339,6 +341,7 @@ private fun ProxyPage(canWrite: Boolean) {
     }
     var port by rememberSaveable { mutableStateOf(Prefs.port(context).toString()) }
     var autoOff by rememberSaveable { mutableStateOf(Prefs.autoOff(context)) }
+    var timer by rememberSaveable { mutableStateOf(Prefs.timerMinutes(context)) }
     var probe by remember { mutableStateOf<Probe?>(null) }
     var probing by remember { mutableStateOf(false) }
 
@@ -381,6 +384,11 @@ private fun ProxyPage(canWrite: Boolean) {
                 fontSize = 16.sp,
                 color = if (on) Palette.Text else Palette.Muted,
             )
+            // Keyed on the setting: turning the proxy on (here, tile or notification) starts a new countdown.
+            val offAt = remember(current, timer) { Prefs.offAt(context) }
+            if (on && offAt > 0) {
+                Text(Proxy.offAtText(context).orEmpty().replaceFirstChar(Char::uppercaseChar), color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
+            }
             AnimatedVisibility(on && valid && current != address) {
                 TextButton(onClick = { Proxy.enable(context) }) { Text("Aplicar $address") }
             }
@@ -472,6 +480,28 @@ private fun ProxyPage(canWrite: Boolean) {
                     Prefs.setAutoOff(context, it)
                     Proxy.sync(context)
                 })
+            }
+            Column {
+                Text("Desligar após", color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
+                Text("Conta a partir de quando o proxy liga", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+            }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                timers.forEachIndexed { index, (minutes, label) ->
+                    SegmentedButton(
+                        selected = timer == minutes,
+                        onClick = {
+                            timer = minutes
+                            Prefs.setTimerMinutes(context, minutes)
+                            // Changing it mid-session restarts the countdown from now.
+                            if (on) {
+                                Prefs.restartTimer(context)
+                                Proxy.sync(context)
+                            }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index, timers.size),
+                        icon = {},
+                    ) { Text(label, maxLines = 1, fontSize = 13.sp) }
+                }
             }
         }
 
@@ -635,6 +665,7 @@ private fun SystemSection(canWrite: Boolean) {
             }
         }
     }
+    Section("Data e hora") { ToggleRow(Toggles.autoTime) }
     Section("Depuração") {
         val blocked = "Requer opções do desenvolvedor".takeUnless { developerOptions }
         ToggleRow(Toggles.adbUsb, blocked)
