@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.SharedPreferences
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.drawable.Icon
@@ -120,6 +121,8 @@ class MainActivity : ComponentActivity() {
     private val canWrite = mutableStateOf(false)
     private val canChangeLanguage = mutableStateOf(false)
     private val canReadLogs = mutableStateOf(false)
+    // A links JSON opened or shared with DevDeck, waiting for the links tab to ask what to do with it.
+    private val incomingJson = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -127,7 +130,28 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        setContent { DeckTheme { DeckScreen(canWrite.value, canChangeLanguage.value, canReadLogs.value) } }
+        // Only on first creation: after a rotation the same file would be offered again.
+        if (savedInstanceState == null) handleIncoming(intent)
+        setContent { DeckTheme { DeckScreen(canWrite.value, canChangeLanguage.value, canReadLogs.value, incomingJson.value) { incomingJson.value = null } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncoming(intent)
+    }
+
+    private fun handleIncoming(intent: Intent?) {
+        val text = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data?.let { Links.read(this, it) }
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                stream?.let { Links.read(this, it) } ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+            }
+            else -> return
+        }
+        // Empty instead of null so an unreadable file still reaches the tab and gets an error message.
+        incomingJson.value = text.orEmpty()
     }
 
     override fun onResume() {
@@ -158,8 +182,15 @@ private enum class Tab(val label: String, val subtitle: String, val icon: Int) {
 private val tabs = Tab.entries.filter { it != Tab.Language || Build.VERSION.SDK_INT >= 33 }
 
 @Composable
-private fun DeckScreen(canWrite: Boolean, canChangeLanguage: Boolean, canReadLogs: Boolean) {
+private fun DeckScreen(
+    canWrite: Boolean,
+    canChangeLanguage: Boolean,
+    canReadLogs: Boolean,
+    incomingJson: String?,
+    onIncomingHandled: () -> Unit,
+) {
     var tab by rememberSaveable { mutableStateOf(Tab.Proxy) }
+    LaunchedEffect(incomingJson) { if (incomingJson != null) tab = Tab.Links }
     Box(
         Modifier
             .fillMaxSize()
@@ -218,7 +249,7 @@ private fun DeckScreen(canWrite: Boolean, canChangeLanguage: Boolean, canReadLog
                         }
                     }
                     Tab.Language -> language?.let { languageItems(it) }
-                    Tab.Links -> item { LinksPage() }
+                    Tab.Links -> item { LinksPage(incomingJson, onIncomingHandled) }
                     Tab.Logcat -> Unit
                 }
             }

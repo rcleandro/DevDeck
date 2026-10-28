@@ -93,6 +93,9 @@ Aba "Links". Validado no razr 60.
 - ✅ Pacote explícito no intent: abre no app certo sem perguntar qual usar (útil com várias versões do mesmo app instaladas)
 - ✅ Adicionar, editar e excluir
 - ✅ Backup: copiar/colar a lista em JSON pela área de transferência
+- ✅ Importar de arquivo: botão "Carregar arquivo .json" (seletor do sistema) e DevDeck em "Abrir com"/"Compartilhar"
+  para `application/json`; abre direto na aba Links
+- ✅ Toda importação pergunta: Adicionar (mantém os atuais, sem repetir URI) ou Substituir
 
 ## Fase 5 — Logcat no aparelho ✅
 

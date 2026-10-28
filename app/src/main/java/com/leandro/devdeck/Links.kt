@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +72,11 @@ object Links {
         }
     }
 
+    /** Text of a file the user picked or opened with DevDeck. */
+    fun read(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
+    }.getOrNull()
+
     fun placeholders(uri: String) = placeholder.findAll(uri).map { it.groupValues[1] }.distinct().toList()
 
     fun fill(uri: String, values: Map<String, String>) =
@@ -90,9 +99,10 @@ object Links {
 }
 
 @Composable
-fun LinksPage() {
+fun LinksPage(incoming: String?, onIncomingHandled: () -> Unit) {
     val context = LocalContext.current
     var links by remember { mutableStateOf(Links.load(context)) }
+    var importing by remember { mutableStateOf<List<Link>?>(null) }
     var adHoc by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Int?>(null) } // index, or -1 for a new link
     var filling by remember { mutableStateOf<Link?>(null) }
@@ -100,6 +110,23 @@ fun LinksPage() {
     fun update(new: List<Link>) {
         links = new
         Links.save(context, new)
+    }
+
+    // Every import (clipboard, picked file, file opened with DevDeck) asks before touching the list.
+    fun offer(json: String?) {
+        runCatching { Links.fromJson(json.orEmpty()) }
+            .onSuccess { if (it.isEmpty()) Toast.makeText(context, "O JSON não tem links", Toast.LENGTH_SHORT).show() else importing = it }
+            .onFailure { Toast.makeText(context, "Não é um JSON de links do DevDeck", Toast.LENGTH_SHORT).show() }
+    }
+
+    LaunchedEffect(incoming) {
+        if (incoming != null) {
+            offer(incoming)
+            onIncomingHandled()
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { offer(Links.read(context, it)) }
     }
 
     fun open(link: Link) = if (Links.placeholders(link.uri).isEmpty()) Links.open(context, link.uri, link.packageName) else filling = link
@@ -175,20 +202,54 @@ fun LinksPage() {
                 ) { Text("Copiar JSON") }
                 OutlinedButton(
                     onClick = {
-                        val text = context.getSystemService(ClipboardManager::class.java).primaryClip
-                            ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
-                        runCatching { Links.fromJson(text.orEmpty()) }
-                            .onSuccess {
-                                update(it)
-                                Toast.makeText(context, "${it.size} links importados", Toast.LENGTH_SHORT).show()
-                            }
-                            .onFailure { Toast.makeText(context, "A área de transferência não tem um JSON de links", Toast.LENGTH_SHORT).show() }
+                        offer(
+                            context.getSystemService(ClipboardManager::class.java).primaryClip
+                                ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString(),
+                        )
                     },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f),
                 ) { Text("Colar JSON") }
             }
+            // Some apps save .json as plain text.
+            OutlinedButton(
+                onClick = { picker.launch(arrayOf("application/json", "text/plain")) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Carregar arquivo .json") }
         }
+    }
+
+    importing?.let { incomingLinks ->
+        val added = incomingLinks.filter { new -> links.none { it.uri == new.uri } }
+        AlertDialog(
+            onDismissRequest = { importing = null },
+            containerColor = Palette.Card,
+            title = { Text("Importar ${incomingLinks.size} links?") },
+            text = {
+                Text(
+                    "Adicionar inclui ${added.size} novos e mantém os atuais (URIs repetidas ficam de fora). " +
+                        "Substituir troca os ${links.size} links atuais pelos importados.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    update(links + added)
+                    importing = null
+                    Toast.makeText(context, "${added.size} links adicionados", Toast.LENGTH_SHORT).show()
+                }) { Text("Adicionar") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { importing = null }) { Text("Cancelar") }
+                    TextButton(onClick = {
+                        update(incomingLinks)
+                        importing = null
+                        Toast.makeText(context, "${incomingLinks.size} links importados", Toast.LENGTH_SHORT).show()
+                    }) { Text("Substituir", color = Palette.Red) }
+                }
+            },
+        )
     }
 
     editing?.let { index ->
