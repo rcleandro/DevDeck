@@ -59,9 +59,12 @@ Mesma permissão `WRITE_SECURE_SETTINGS`. Validado no razr 60 (Android 16): cada
   um item do `enum Tab`
 - ✅ Aba Sistema em seções Rede / Depuração / Animações; os valores acompanham mudanças feitas fora do app (tile, adb)
 - ❌ Não manter atividades: movido para o backlog (ver Decisões)
+- ✅ Seção Tela: rotação automática / retrato fixo / paisagem fixa (`ACCELEROMETER_ROTATION` + `USER_ROTATION`,
+  aplica na hora; apps que fixam a própria orientação continuam mandando)
 - ✅ Seção Acessibilidade: texto em alto contraste e inversão de cores (`Settings.Secure`, aplicam na hora) e o tamanho
   da fonte
-- ✅ Seção Atalhos: opções do desenvolvedor, Wi-Fi, data e hora, idioma do sistema, acessibilidade
+- ✅ Seção Atalhos: opções do desenvolvedor, Wi-Fi, data e hora, idioma do sistema, acessibilidade, exibição (onde
+  fica o tema escuro)
 - ✅ Bottom sheet da aba Idioma: botão "Informações" (tela do app no sistema: limpar dados, forçar parada, permissões)
 
 ## Fase 3 — Idioma e fonte ✅

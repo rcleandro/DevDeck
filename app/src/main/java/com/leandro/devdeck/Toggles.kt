@@ -82,6 +82,18 @@ object Toggles {
         on = "1", off = "0",
     )
 
+    // Rotation: automatic, or locked to USER_ROTATION (0 = portrait, 1 = landscape). Apps that fix their own
+    // orientation still win.
+    const val ROTATION_AUTO = -1
+    val rotations = listOf(ROTATION_AUTO to "Automática", 0 to "Retrato", 1 to "Paisagem")
+
+    fun setRotation(context: Context, rotation: Int) {
+        if (!Proxy.canWrite(context)) return
+        val resolver = context.contentResolver
+        if (rotation != ROTATION_AUTO) Settings.System.putInt(resolver, Settings.System.USER_ROTATION, rotation)
+        Settings.System.putInt(resolver, Settings.System.ACCELEROMETER_ROTATION, if (rotation == ROTATION_AUTO) 1 else 0)
+    }
+
     val fontScales = listOf(0.85f, 1f, 1.3f, 2f)
 
     fun fontScale(context: Context) = Settings.System.getFloat(context.contentResolver, Settings.System.FONT_SCALE, 1f)

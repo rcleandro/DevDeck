@@ -703,6 +703,28 @@ private fun SystemSection(canWrite: Boolean) {
         ToggleRow(Toggles.adbWifi, blocked)
         ToggleRow(Toggles.stayAwake)
     }
+    Section("Tela") {
+        // Each key observed on its own: the mode comes from both.
+        val resolver = context.contentResolver
+        val auto = rememberSetting(Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION)) {
+            Settings.System.getInt(resolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 1
+        }
+        val userRotation = rememberSetting(Settings.System.getUriFor(Settings.System.USER_ROTATION)) {
+            Settings.System.getInt(resolver, Settings.System.USER_ROTATION, 0)
+        }
+        val rotation = if (auto) Toggles.ROTATION_AUTO else userRotation
+        Text("Rotação", color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            Toggles.rotations.forEachIndexed { index, (value, label) ->
+                SegmentedButton(
+                    selected = rotation == value,
+                    onClick = { Toggles.setRotation(context, value) },
+                    enabled = canWrite,
+                    shape = SegmentedButtonDefaults.itemShape(index, Toggles.rotations.size),
+                ) { Text(label, maxLines = 1) }
+            }
+        }
+    }
     Section("Acessibilidade") {
         ToggleRow(Toggles.highTextContrast)
         ToggleRow(Toggles.colorInversion)
@@ -725,6 +747,7 @@ private fun SystemSection(canWrite: Boolean) {
             "Data e hora" to Settings.ACTION_DATE_SETTINGS,
             "Idioma do sistema" to Settings.ACTION_LOCALE_SETTINGS,
             "Acessibilidade" to Settings.ACTION_ACCESSIBILITY_SETTINGS,
+            "Exibição (tema escuro)" to Settings.ACTION_DISPLAY_SETTINGS,
         ).forEach { (label, action) ->
             Row(
                 Modifier
