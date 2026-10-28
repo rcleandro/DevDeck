@@ -6,6 +6,7 @@ concedidas uma única vez pelo `pm grant` para mexer em configurações que um a
 ```bash
 adb shell pm grant com.leandro.devdeck android.permission.WRITE_SECURE_SETTINGS
 adb shell pm grant com.leandro.devdeck android.permission.CHANGE_CONFIGURATION   # aba Idioma
+adb shell pm grant com.leandro.devdeck android.permission.READ_LOGS              # aba Logcat
 ```
 
 Legenda: ✅ feito · 🚧 em andamento · ⬜ pendente · 🔬 precisa de spike (viabilidade incerta)
@@ -89,12 +90,18 @@ Aba "Links". Validado no razr 60.
 - ✅ Adicionar, editar e excluir
 - ✅ Backup: copiar/colar a lista em JSON pela área de transferência
 
-## Fase 5 — Logcat no aparelho ⬜
+## Fase 5 — Logcat no aparelho ✅
 
-Nova aba "Logcat".
+Aba "Logcat". Validado no razr 60 (Android 16).
 
-- ⬜ Permissão `READ_LOGS` via `pm grant`
-- ⬜ Visualizador filtrado por pacote e nível, com busca e compartilhar
+- ✅ `READ_LOGS` concedida via adb (`development`); o app roda o próprio `logcat -v threadtime`
+- ✅ Filtros: app (`--uid`, que sobrevive a reinícios do app, ao contrário de `--pid`), nível mínimo V/D/I/W/E e texto
+- ✅ Últimas 500 linhas ao abrir ou trocar filtro, depois segue ao vivo; cores por nível; até 3000 linhas na memória
+- ✅ Pausar/retomar (rolagem automática só rodando), limpar a tela e compartilhar as linhas filtradas
+- ✅ Leitura em lotes fora da thread principal; trocar de aba encerra o processo do `logcat`
+- ⚠️ Android 13+: o sistema pede consentimento ("acesso único") na primeira leitura de cada sessão do app; trocar
+  filtros não pede de novo
+- ⚠️ O buffer é circular: um app parado há algum tempo pode não ter mais linhas
 
 ---
 

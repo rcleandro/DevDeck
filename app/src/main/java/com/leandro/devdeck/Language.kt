@@ -62,6 +62,16 @@ import kotlinx.coroutines.withContext
 
 data class App(val label: String, val packageName: String)
 
+/** Every app with a launcher icon but DevDeck, by name. Slow (~100 labels): call it off the main thread. */
+fun launchableApps(context: Context): List<App> {
+    val pm = context.packageManager
+    return pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        .map { App(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+        .distinctBy { it.packageName }
+        .filter { it.packageName != context.packageName }
+        .sortedBy { it.label.lowercase() }
+}
+
 /** Per-app language of another app (Android 13+), without touching the system language. */
 @RequiresApi(33)
 object AppLocales {
@@ -109,15 +119,9 @@ object AppLocales {
         prefs(context).edit().putString("locale:$packageName", tags).putLong("used:$packageName", System.currentTimeMillis()).apply()
     }.isSuccess
 
-    fun apps(context: Context): List<App> {
-        val pm = context.packageManager
-        return pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { App(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
-            .distinctBy { it.packageName }
-            .filter { it.packageName != context.packageName }
-            // Apps already given a language first, most recent on top.
-            .sortedWith(compareByDescending<App> { prefs(context).getLong("used:${it.packageName}", 0) }.thenBy { it.label.lowercase() })
-    }
+    // Apps already given a language first, most recent on top.
+    fun apps(context: Context): List<App> =
+        launchableApps(context).sortedByDescending { prefs(context).getLong("used:${it.packageName}", 0) }
 
     private fun prefs(context: Context) = context.getSharedPreferences("language", Context.MODE_PRIVATE)
 }
@@ -290,7 +294,7 @@ private fun LanguageSheet(app: App, current: String, canChange: Boolean, onSelec
 }
 
 @Composable
-private fun AppText(app: App, modifier: Modifier = Modifier) {
+fun AppText(app: App, modifier: Modifier = Modifier) {
     Column(modifier) {
         Text(app.label, color = Palette.Text, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
         Text(app.packageName, color = Palette.Muted, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 1)
@@ -298,7 +302,7 @@ private fun AppText(app: App, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun AppIcon(packageName: String, size: Dp) {
+fun AppIcon(packageName: String, size: Dp) {
     val context = LocalContext.current
     // Drawn off the main thread: the list renders ~100 icons at once when the tab opens.
     val icon by produceState<ImageBitmap?>(null, packageName) {

@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
     // Refreshed on resume: the permission is granted from the Mac while the app is open.
     private val canWrite = mutableStateOf(false)
     private val canChangeLanguage = mutableStateOf(false)
+    private val canReadLogs = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -126,13 +127,14 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        setContent { DeckTheme { DeckScreen(canWrite.value, canChangeLanguage.value) } }
+        setContent { DeckTheme { DeckScreen(canWrite.value, canChangeLanguage.value, canReadLogs.value) } }
     }
 
     override fun onResume() {
         super.onResume()
         canWrite.value = Proxy.canWrite(this)
         canChangeLanguage.value = Build.VERSION.SDK_INT >= 33 && AppLocales.canChange(this)
+        canReadLogs.value = Logcat.canRead(this)
         // Restarts the watchdog when it could not start from the background (tile, boot).
         Proxy.sync(this)
     }
@@ -147,13 +149,14 @@ private enum class Tab(val label: String, val subtitle: String, val icon: Int) {
     System("Sistema", "Configurações do sistema", R.drawable.ic_nav_system),
     Language("Idioma", "Idioma por app", R.drawable.ic_nav_language),
     Links("Links", "Deep links", R.drawable.ic_nav_links),
+    Logcat("Logcat", "Logs do aparelho", R.drawable.ic_nav_logcat),
 }
 
 // Per-app language needs Android 13.
 private val tabs = Tab.entries.filter { it != Tab.Language || Build.VERSION.SDK_INT >= 33 }
 
 @Composable
-private fun DeckScreen(canWrite: Boolean, canChangeLanguage: Boolean) {
+private fun DeckScreen(canWrite: Boolean, canChangeLanguage: Boolean, canReadLogs: Boolean) {
     var tab by rememberSaveable { mutableStateOf(Tab.Proxy) }
     Box(
         Modifier
@@ -171,9 +174,26 @@ private fun DeckScreen(canWrite: Boolean, canChangeLanguage: Boolean) {
             val missing = listOfNotNull(
                 Manifest.permission.WRITE_SECURE_SETTINGS.takeUnless { canWrite },
                 Manifest.permission.CHANGE_CONFIGURATION.takeIf { page == Tab.Language && !canChangeLanguage },
+                Manifest.permission.READ_LOGS.takeIf { page == Tab.Logcat && !canReadLogs },
             )
             val language = if (page == Tab.Language && Build.VERSION.SDK_INT >= 33) rememberLanguageState() else null
             val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            if (page == Tab.Logcat) {
+                // Not a scrolling page: the log list fills the space left and scrolls on its own.
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .imePadding()
+                        .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 100.dp + navigationBar),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PageHeader(page)
+                    if (missing.isNotEmpty()) PermissionCard(packageName, missing)
+                    LogcatPage(canReadLogs, Modifier.weight(1f))
+                }
+                return@AnimatedContent
+            }
             // Lazy: the language tab lists every installed app.
             LazyColumn(
                 Modifier
@@ -185,12 +205,7 @@ private fun DeckScreen(canWrite: Boolean, canChangeLanguage: Boolean) {
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp + navigationBar),
                 verticalArrangement = Arrangement.spacedBy(if (language != null) 6.dp else 16.dp),
             ) {
-                item {
-                    Column {
-                        Text("DevDeck", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, color = Palette.Text)
-                        Text(page.subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.Muted)
-                    }
-                }
+                item { PageHeader(page) }
                 if (missing.isNotEmpty()) item { PermissionCard(packageName, missing) }
                 when (page) {
                     Tab.Proxy -> item { ProxyPage(canWrite) }
@@ -202,6 +217,7 @@ private fun DeckScreen(canWrite: Boolean, canChangeLanguage: Boolean) {
                     }
                     Tab.Language -> language?.let { languageItems(it) }
                     Tab.Links -> item { LinksPage() }
+                    Tab.Logcat -> Unit
                 }
             }
             if (language != null) LanguageSheet(language, canChangeLanguage)
@@ -222,6 +238,14 @@ private fun DeckScreen(canWrite: Boolean, canChangeLanguage: Boolean) {
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         )
+    }
+}
+
+@Composable
+private fun PageHeader(page: Tab) {
+    Column {
+        Text("DevDeck", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, color = Palette.Text)
+        Text(page.subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.Muted)
     }
 }
 
@@ -252,7 +276,7 @@ private fun PillNavBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifie
                         onSelect(tab)
                     }
                     .animateContentSize(spring(dampingRatio = 0.75f, stiffness = 500f))
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 androidx.compose.material3.Icon(painterResource(tab.icon), contentDescription = tab.label, tint = tint, modifier = Modifier.size(24.dp))
