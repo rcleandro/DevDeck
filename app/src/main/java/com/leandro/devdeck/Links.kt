@@ -195,7 +195,7 @@ fun LinksPage(incoming: String?, onIncomingHandled: () -> Unit) {
                     onClick = {
                         context.getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("DevDeck links", Links.toJson(links)))
-                        Toast.makeText(context, "${links.size} links copiados", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "${linkCount(links.size)} copiado${if (links.size == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f),
@@ -225,28 +225,35 @@ fun LinksPage(incoming: String?, onIncomingHandled: () -> Unit) {
         AlertDialog(
             onDismissRequest = { importing = null },
             containerColor = Palette.Card,
-            title = { Text("Importar ${incomingLinks.size} links?") },
+            title = { Text("Importar ${linkCount(incomingLinks.size)}?") },
             text = {
                 Text(
-                    "Adicionar inclui ${added.size} novos e mantém os atuais (URIs repetidas ficam de fora). " +
-                        "Substituir troca os ${links.size} links atuais pelos importados.",
+                    // With an empty list both actions do the same, so only "Adicionar" is offered.
+                    if (links.isEmpty()) {
+                        if (incomingLinks.size == 1) "O link será adicionado à lista." else "Os ${incomingLinks.size} links serão adicionados à lista."
+                    } else {
+                        "Adicionar inclui ${added.size} novos e mantém os atuais (URIs repetidas ficam de fora). " +
+                            "Substituir troca a lista atual (${linkCount(links.size)}) pelos importados."
+                    },
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     update(links + added)
                     importing = null
-                    Toast.makeText(context, "${added.size} links adicionados", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "${linkCount(added.size)} adicionado${if (added.size == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
                 }) { Text("Adicionar") }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = { importing = null }) { Text("Cancelar") }
-                    TextButton(onClick = {
-                        update(incomingLinks)
-                        importing = null
-                        Toast.makeText(context, "${incomingLinks.size} links importados", Toast.LENGTH_SHORT).show()
-                    }) { Text("Substituir", color = Palette.Red) }
+                    if (links.isNotEmpty()) {
+                        TextButton(onClick = {
+                            update(incomingLinks)
+                            importing = null
+                            Toast.makeText(context, "${linkCount(incomingLinks.size)} importado${if (incomingLinks.size == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
+                        }) { Text("Substituir", color = Palette.Red) }
+                    }
                 }
             },
         )
@@ -350,6 +357,8 @@ private fun PlaceholderSheet(link: Link, onDismiss: () -> Unit) {
         }
     }
 }
+
+private fun linkCount(n: Int) = if (n == 1) "1 link" else "$n links"
 
 @Composable
 fun ClearButton(onClick: () -> Unit) {
