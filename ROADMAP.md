@@ -113,6 +113,26 @@ Aba "Logcat". Validado no razr 60 (Android 16).
   filtros não pede de novo
 - ⚠️ O buffer é circular: um app parado há algum tempo pode não ter mais linhas
 
+## Fase 6 — Layout adaptativo ✅
+
+Seguindo o [layout do Material 3](https://m3.material.io/foundations/layout/layout-overview/overview): classes de
+tamanho de janela (`material3-window-size-class`) e postura de dobráveis (`androidx.window`, `FoldingFeature`).
+Validado no emulador Pixel 10 Pro Fold (aberto, fechado, livro e tabletop).
+
+- ✅ Navegação: barra inferior em telas compactas; rail lateral (mesmas pílulas, com rótulo) com largura média ou
+  expandida, ou altura compacta (celular em paisagem, tela externa de flip)
+- ✅ Largura máxima do conteúdo em uma coluna (720dp), centralizado em telas largas
+- ✅ Largura expandida: dois painéis no Proxy (botão | ajustes) e duas colunas no Sistema
+- ✅ Tabletop (semiaberto com dobra horizontal): Proxy com o botão acima da dobra e os ajustes rolando abaixo; Logcat
+  com os logs acima e os controles abaixo
+- ✅ Livro (dobra vertical semiaberta ou que separa a tela): Proxy e colunas do Sistema divididos exatamente na dobra
+- ✅ Timer com rótulos curtos (15m, 30m, 1h, 2h) para caber em painéis estreitos
+- ✅ Validado no razr 60: paisagem (rail compacto + dois painéis / duas colunas) e semiaberto (tabletop)
+- ✅ Rail compacto em altura curta: só o item selecionado mostra o rótulo, para os cinco itens caberem
+- ⬜ Tela externa do razr (fechado): o sistema só abre apps liberados em Configurações → Tela externa → Apps;
+  validar depois de liberar o DevDeck
+- ⬜ Idioma, Links e Logcat em postura livro ainda usam uma coluna centralizada, que passa pela dobra
+
 ---
 
 ## Backlog (sem fase)

@@ -45,6 +45,19 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -132,7 +145,7 @@ class MainActivity : ComponentActivity() {
         )
         // Only on first creation: after a rotation the same file would be offered again.
         if (savedInstanceState == null) handleIncoming(intent)
-        setContent { DeckTheme { DeckScreen(canWrite.value, canChangeLanguage.value, canReadLogs.value, incomingJson.value) { incomingJson.value = null } } }
+        setContent { DeckTheme { DeckScreen(rememberDeckLayout(this@MainActivity), canWrite.value, canChangeLanguage.value, canReadLogs.value, incomingJson.value) { incomingJson.value = null } } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -166,7 +179,7 @@ class MainActivity : ComponentActivity() {
 
 private val presets = listOf("Charles" to 8888, "Proxyman" to 9090, "mitmproxy" to 8080)
 
-private val timers = listOf(0 to "Nunca", 15 to "15 min", 30 to "30 min", 60 to "1 h", 120 to "2 h")
+private val timers = listOf(0 to "Nunca", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h")
 
 private data class Probe(val ok: Boolean, val ms: Long)
 
@@ -183,6 +196,7 @@ private val tabs = Tab.entries.filter { it != Tab.Language || Build.VERSION.SDK_
 
 @Composable
 private fun DeckScreen(
+    layout: DeckLayout,
     canWrite: Boolean,
     canChangeLanguage: Boolean,
     canReadLogs: Boolean,
@@ -191,6 +205,8 @@ private fun DeckScreen(
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Proxy) }
     LaunchedEffect(incomingJson) { if (incomingJson != null) tab = Tab.Links }
+    val density = LocalDensity.current
+    var contentLeft by remember { mutableStateOf(0.dp) }
     Box(
         Modifier
             .fillMaxSize()
@@ -202,75 +218,137 @@ private fun DeckScreen(
                 )
             },
     ) {
-        AnimatedContent(tab, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "tab") { page ->
-            val packageName = LocalContext.current.packageName
-            val missing = listOfNotNull(
-                Manifest.permission.WRITE_SECURE_SETTINGS.takeUnless { canWrite },
-                Manifest.permission.CHANGE_CONFIGURATION.takeIf { page == Tab.Language && !canChangeLanguage },
-                Manifest.permission.READ_LOGS.takeIf { page == Tab.Logcat && !canReadLogs },
-            )
-            val language = if (page == Tab.Language && Build.VERSION.SDK_INT >= 33) rememberLanguageState() else null
-            val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            if (page == Tab.Logcat) {
-                // Not a scrolling page: the log list fills the space left and scrolls on its own.
-                Column(
+        Row(Modifier.fillMaxSize()) {
+            if (layout.rail) {
+                PillNavRail(
+                    selected = tab,
+                    onSelect = { tab = it },
+                    compact = layout.shortHeight,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)),
+                )
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    // A side navigation bar or display cutout in landscape.
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                    .onGloballyPositioned { contentLeft = with(density) { it.positionInWindow().x.toDp() } },
+            ) {
+                AnimatedContent(tab, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "tab") { page ->
+                    Page(page, layout, contentLeft, canWrite, canChangeLanguage, canReadLogs, incomingJson, onIncomingHandled)
+                }
+                if (!layout.rail) {
+                    // Content fades out under the floating bar instead of showing around it.
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Palette.BgEnd, Palette.BgEnd))),
+                    )
+                    PillNavBar(
+                        selected = tab,
+                        onSelect = { tab = it },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Page(
+    page: Tab,
+    layout: DeckLayout,
+    contentLeft: Dp,
+    canWrite: Boolean,
+    canChangeLanguage: Boolean,
+    canReadLogs: Boolean,
+    incomingJson: String?,
+    onIncomingHandled: () -> Unit,
+) {
+    val packageName = LocalContext.current.packageName
+    val missing = listOfNotNull(
+        Manifest.permission.WRITE_SECURE_SETTINGS.takeUnless { canWrite },
+        Manifest.permission.CHANGE_CONFIGURATION.takeIf { page == Tab.Language && !canChangeLanguage },
+        Manifest.permission.READ_LOGS.takeIf { page == Tab.Logcat && !canReadLogs },
+    )
+    val header: @Composable () -> Unit = {
+        PageHeader(page)
+        if (missing.isNotEmpty()) PermissionCard(packageName, missing)
+    }
+    // Room for the floating bottom bar, or just the gesture area beside a rail.
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (layout.rail) 16.dp else 112.dp
+    val panes = layout.panes(contentLeft)
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // One column never grows past a readable width; the system tab's two columns may.
+        val maxContent = if (page == Tab.System && layout.twoPane) 1100.dp else 720.dp
+        val side = maxOf(20.dp, (maxWidth - maxContent) / 2)
+        when {
+            page == Tab.Proxy && panes != Panes.Stacked -> ProxyPage(canWrite, panes, header, bottom)
+            page == Tab.Logcat -> {
+                if (panes is Panes.Tabletop) {
+                    LogcatPage(canReadLogs, Modifier.fillMaxSize().padding(horizontal = side), panes, bottom)
+                } else {
+                    // Not a scrolling page: the log list fills the space left and scrolls on its own.
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .imePadding()
+                            .padding(start = side, end = side, top = 16.dp, bottom = bottom - 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        header()
+                        LogcatPage(canReadLogs, Modifier.weight(1f))
+                    }
+                }
+            }
+            else -> {
+                val language = if (page == Tab.Language && Build.VERSION.SDK_INT >= 33) rememberLanguageState() else null
+                // Lazy: the language tab lists every installed app.
+                LazyColumn(
                     Modifier
                         .fillMaxSize()
+                        // Outside the list: content must not slide under the status bar; it may under the gesture bar.
                         .statusBarsPadding()
-                        .imePadding()
-                        .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 100.dp + navigationBar),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .imePadding(),
+                    contentPadding = PaddingValues(start = side, end = side, top = 16.dp, bottom = bottom),
+                    verticalArrangement = Arrangement.spacedBy(if (language != null) 6.dp else 16.dp),
                 ) {
-                    PageHeader(page)
-                    if (missing.isNotEmpty()) PermissionCard(packageName, missing)
-                    LogcatPage(canReadLogs, Modifier.weight(1f))
-                }
-                return@AnimatedContent
-            }
-            // Lazy: the language tab lists every installed app.
-            LazyColumn(
-                Modifier
-                    .fillMaxSize()
-                    // Outside the list: content must not slide under the status bar; it may under the gesture bar.
-                    .statusBarsPadding()
-                    .imePadding(),
-                // Room for the floating navigation bar.
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp + navigationBar),
-                verticalArrangement = Arrangement.spacedBy(if (language != null) 6.dp else 16.dp),
-            ) {
-                item { PageHeader(page) }
-                if (missing.isNotEmpty()) item { PermissionCard(packageName, missing) }
-                when (page) {
-                    Tab.Proxy -> item { ProxyPage(canWrite) }
-                    Tab.System -> item {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            SystemSection(canWrite)
-                            AddTileButton(PrivateDnsTileService::class.java, R.string.tile_dns_label, R.drawable.ic_dns)
+                    item { PageHeader(page) }
+                    if (missing.isNotEmpty()) item { PermissionCard(packageName, missing) }
+                    when (page) {
+                        Tab.Proxy -> item { ProxyPage(canWrite) }
+                        Tab.System -> item {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                // Columns split on the hinge when there is one: the gap sits right over it.
+                                val split = panes as? Panes.SideBySide
+                                SystemSection(
+                                    canWrite,
+                                    twoColumns = layout.twoPane,
+                                    firstWidth = split?.heroWidth?.let { it - side - maxOf(16.dp, split.gap) / 2 },
+                                    gap = maxOf(16.dp, split?.gap ?: 0.dp),
+                                )
+                                AddTileButton(PrivateDnsTileService::class.java, R.string.tile_dns_label, R.drawable.ic_dns)
+                            }
                         }
+                        Tab.Language -> language?.let { languageItems(it) }
+                        Tab.Links -> item { LinksPage(incomingJson, onIncomingHandled) }
+                        Tab.Logcat -> Unit
                     }
-                    Tab.Language -> language?.let { languageItems(it) }
-                    Tab.Links -> item { LinksPage(incomingJson, onIncomingHandled) }
-                    Tab.Logcat -> Unit
                 }
+                if (language != null) LanguageSheet(language, canChangeLanguage)
             }
-            if (language != null) LanguageSheet(language, canChangeLanguage)
         }
-        // Content fades out under the floating bar instead of showing around it.
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(140.dp)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Palette.BgEnd, Palette.BgEnd))),
-        )
-        PillNavBar(
-            selected = tab,
-            onSelect = { tab = it },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-        )
     }
 }
 
@@ -322,6 +400,63 @@ private fun PillNavBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifie
     }
 }
 
+/**
+ * The bar's pills stacked on the side, for wide or short windows. [compact]: too little height for five labelled
+ * items, so only the selected one shows its label (an M3 rail option).
+ */
+@Composable
+private fun PillNavRail(selected: Tab, onSelect: (Tab) -> Unit, compact: Boolean, modifier: Modifier = Modifier) {
+    val haptics = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(40.dp)
+    Column(
+        modifier
+            .padding(start = 12.dp, top = if (compact) 8.dp else 12.dp, bottom = if (compact) 8.dp else 12.dp)
+            .width(84.dp)
+            .clip(shape)
+            .background(Palette.Card)
+            .border(1.dp, Palette.Stroke, shape)
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = if (compact) 8.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        tabs.forEach { tab ->
+            val active = tab == selected
+            val background by animateColorAsState(if (active) Palette.Indigo else Color.Transparent, label = "pill")
+            val tint by animateColorAsState(if (active) Color.White else Palette.Muted, label = "tint")
+            Column(
+                Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable {
+                        if (!active) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onSelect(tab)
+                    }
+                    .padding(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(background)
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                ) {
+                    androidx.compose.material3.Icon(painterResource(tab.icon), contentDescription = tab.label, tint = tint, modifier = Modifier.size(24.dp))
+                }
+                if (active || !compact) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        tab.label,
+                        color = if (active) Palette.Text else Palette.Muted,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AddTileButton(service: Class<*>, label: Int, icon: Int) {
     if (Build.VERSION.SDK_INT < 33) return
@@ -356,7 +491,7 @@ private fun AddTileButton(service: Class<*>, label: Int, icon: Int) {
 }
 
 @Composable
-private fun ProxyPage(canWrite: Boolean) {
+private fun ProxyPage(canWrite: Boolean, panes: Panes = Panes.Stacked, header: @Composable () -> Unit = {}, bottom: Dp = 0.dp) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -404,13 +539,13 @@ private fun ProxyPage(canWrite: Boolean) {
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val hero: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             PowerOrb(on = on, enabled = canWrite && (on || valid), onClick = ::toggle)
             StatusPill(on)
             Spacer(Modifier.height(8.dp))
             Text(
-                current ?: if (valid) address else "Defina o endereço abaixo",
+                current ?: if (valid) address else "Defina o endereço do proxy",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 16.sp,
                 color = if (on) Palette.Text else Palette.Muted,
@@ -424,7 +559,9 @@ private fun ProxyPage(canWrite: Boolean) {
                 TextButton(onClick = { Proxy.enable(context) }) { Text("Aplicar $address") }
             }
         }
+    }
 
+    val settings: @Composable () -> Unit = {
         Section("Destino") {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -537,6 +674,61 @@ private fun ProxyPage(canWrite: Boolean) {
         }
 
         AddTileButton(ProxyTileService::class.java, R.string.tile_label, R.drawable.ic_tile)
+    }
+
+    when (panes) {
+        Panes.Stacked -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            hero()
+            settings()
+        }
+        is Panes.SideBySide -> Row(Modifier.fillMaxSize()) {
+            Box(
+                (if (panes.heroWidth != null) Modifier.width(panes.heroWidth) else Modifier.weight(1f))
+                    .fillMaxHeight()
+                    .statusBarsPadding()
+                    .padding(bottom = bottom),
+                contentAlignment = Alignment.Center,
+            ) { hero() }
+            Spacer(Modifier.width(panes.gap))
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .statusBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = bottom),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                header()
+                settings()
+            }
+        }
+        is Panes.Tabletop -> Column(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(panes.heroHeight)
+                    .statusBarsPadding(),
+                contentAlignment = Alignment.Center,
+            ) { hero() }
+            Spacer(Modifier.height(panes.gap))
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                // Same readable width as the one-column pages; a tabletop half can be very wide.
+                Column(
+                    Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxHeight()
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = bottom),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    header()
+                    settings()
+                }
+            }
+        }
     }
 }
 
@@ -654,7 +846,7 @@ fun Section(title: String, accent: Color = Palette.Muted, content: @Composable C
 }
 
 @Composable
-private fun SystemSection(canWrite: Boolean) {
+private fun SystemSection(canWrite: Boolean, twoColumns: Boolean = false, firstWidth: Dp? = null, gap: Dp = 16.dp) {
     val context = LocalContext.current
 
     @Composable
@@ -670,96 +862,114 @@ private fun SystemSection(canWrite: Boolean) {
         Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
     }
 
-    Section("Rede") {
-        // Unset means the system default, "Automático".
-        val mode = rememberGlobalSetting(Toggles.privateDns.key) {
-            Settings.Global.getString(context.contentResolver, Toggles.privateDns.key) ?: "opportunistic"
+    val first: @Composable () -> Unit = {
+        Section("Rede") {
+            // Unset means the system default, "Automático".
+            val mode = rememberGlobalSetting(Toggles.privateDns.key) {
+                Settings.Global.getString(context.contentResolver, Toggles.privateDns.key) ?: "opportunistic"
+            }
+            val provider = remember { Toggles.privateDnsProvider(context) }
+            val modes = listOfNotNull("Desativado" to "off", "Automático" to "opportunistic", provider?.let { "Provedor" to "hostname" })
+            Column {
+                Text(Toggles.privateDns.title, color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    Toggles.privateDns.description + (provider?.let { ". Provedor: $it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.Muted,
+                )
+            }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                modes.forEachIndexed { index, (label, value) ->
+                    SegmentedButton(
+                        selected = mode == value,
+                        onClick = { Toggles.setPrivateDnsMode(context, value) },
+                        enabled = canWrite,
+                        shape = SegmentedButtonDefaults.itemShape(index, modes.size),
+                    ) { Text(label) }
+                }
+            }
         }
-        val provider = remember { Toggles.privateDnsProvider(context) }
-        val modes = listOfNotNull("Desativado" to "off", "Automático" to "opportunistic", provider?.let { "Provedor" to "hostname" })
-        Column {
-            Text(Toggles.privateDns.title, color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                Toggles.privateDns.description + (provider?.let { ". Provedor: $it" } ?: ""),
-                style = MaterialTheme.typography.bodySmall,
-                color = Palette.Muted,
-            )
+        Section("Data e hora") { ToggleRow(Toggles.autoTime) }
+        Section("Depuração") {
+            val blocked = "Requer opções do desenvolvedor".takeUnless { developerOptions }
+            ToggleRow(Toggles.adbUsb, blocked)
+            ToggleRow(Toggles.adbWifi, blocked)
+            ToggleRow(Toggles.stayAwake)
         }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            modes.forEachIndexed { index, (label, value) ->
-                SegmentedButton(
-                    selected = mode == value,
-                    onClick = { Toggles.setPrivateDnsMode(context, value) },
-                    enabled = canWrite,
-                    shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                ) { Text(label) }
+        Section("Tela") {
+            // Each key observed on its own: the mode comes from both.
+            val resolver = context.contentResolver
+            val auto = rememberSetting(Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION)) {
+                Settings.System.getInt(resolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 1
+            }
+            val userRotation = rememberSetting(Settings.System.getUriFor(Settings.System.USER_ROTATION)) {
+                Settings.System.getInt(resolver, Settings.System.USER_ROTATION, 0)
+            }
+            val rotation = if (auto) Toggles.ROTATION_AUTO else userRotation
+            Text("Rotação", color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                Toggles.rotations.forEachIndexed { index, (value, label) ->
+                    SegmentedButton(
+                        selected = rotation == value,
+                        onClick = { Toggles.setRotation(context, value) },
+                        enabled = canWrite,
+                        shape = SegmentedButtonDefaults.itemShape(index, Toggles.rotations.size),
+                    ) { Text(label, maxLines = 1) }
+                }
             }
         }
     }
-    Section("Data e hora") { ToggleRow(Toggles.autoTime) }
-    Section("Depuração") {
-        val blocked = "Requer opções do desenvolvedor".takeUnless { developerOptions }
-        ToggleRow(Toggles.adbUsb, blocked)
-        ToggleRow(Toggles.adbWifi, blocked)
-        ToggleRow(Toggles.stayAwake)
-    }
-    Section("Tela") {
-        // Each key observed on its own: the mode comes from both.
-        val resolver = context.contentResolver
-        val auto = rememberSetting(Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION)) {
-            Settings.System.getInt(resolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 1
+    val second: @Composable () -> Unit = {
+        Section("Acessibilidade") {
+            ToggleRow(Toggles.highTextContrast)
+            ToggleRow(Toggles.colorInversion)
+            val scale = rememberSetting(Settings.System.getUriFor(Settings.System.FONT_SCALE)) { Toggles.fontScale(context) }
+            Column {
+                Text("Tamanho da fonte", color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
+                Text("Texto em todo o aparelho", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+            }
+            ScaleButtons(Toggles.fontScales, scale, canWrite) { Toggles.setFontScale(context, it) }
         }
-        val userRotation = rememberSetting(Settings.System.getUriFor(Settings.System.USER_ROTATION)) {
-            Settings.System.getInt(resolver, Settings.System.USER_ROTATION, 0)
+        Section("Animações") {
+            val scale = rememberGlobalSetting(Settings.Global.ANIMATOR_DURATION_SCALE) { Toggles.animationScale(context) }
+            Text("Janelas, transições e animadores", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+            ScaleButtons(Toggles.animationScales, scale, canWrite) { Toggles.setAnimationScale(context, it) }
         }
-        val rotation = if (auto) Toggles.ROTATION_AUTO else userRotation
-        Text("Rotação", color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            Toggles.rotations.forEachIndexed { index, (value, label) ->
-                SegmentedButton(
-                    selected = rotation == value,
-                    onClick = { Toggles.setRotation(context, value) },
-                    enabled = canWrite,
-                    shape = SegmentedButtonDefaults.itemShape(index, Toggles.rotations.size),
-                ) { Text(label, maxLines = 1) }
+        Section("Atalhos") {
+            listOf(
+                "Opções do desenvolvedor" to Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+                "Wi-Fi" to Settings.ACTION_WIFI_SETTINGS,
+                "Data e hora" to Settings.ACTION_DATE_SETTINGS,
+                "Idioma do sistema" to Settings.ACTION_LOCALE_SETTINGS,
+                "Acessibilidade" to Settings.ACTION_ACCESSIBILITY_SETTINGS,
+                "Exibição (tema escuro)" to Settings.ACTION_DISPLAY_SETTINGS,
+            ).forEach { (label, action) ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { context.startActivity(Intent(action)) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(label, color = Palette.Text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text("›", color = Palette.Muted, fontSize = 22.sp)
+                }
             }
         }
     }
-    Section("Acessibilidade") {
-        ToggleRow(Toggles.highTextContrast)
-        ToggleRow(Toggles.colorInversion)
-        val scale = rememberSetting(Settings.System.getUriFor(Settings.System.FONT_SCALE)) { Toggles.fontScale(context) }
-        Column {
-            Text("Tamanho da fonte", color = Palette.Text, style = MaterialTheme.typography.bodyLarge)
-            Text("Texto em todo o aparelho", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+    if (twoColumns) {
+        Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.Top) {
+            Column(
+                if (firstWidth != null) Modifier.width(firstWidth) else Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) { first() }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) { second() }
         }
-        ScaleButtons(Toggles.fontScales, scale, canWrite) { Toggles.setFontScale(context, it) }
-    }
-    Section("Animações") {
-        val scale = rememberGlobalSetting(Settings.Global.ANIMATOR_DURATION_SCALE) { Toggles.animationScale(context) }
-        Text("Janelas, transições e animadores", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
-        ScaleButtons(Toggles.animationScales, scale, canWrite) { Toggles.setAnimationScale(context, it) }
-    }
-    Section("Atalhos") {
-        listOf(
-            "Opções do desenvolvedor" to Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
-            "Wi-Fi" to Settings.ACTION_WIFI_SETTINGS,
-            "Data e hora" to Settings.ACTION_DATE_SETTINGS,
-            "Idioma do sistema" to Settings.ACTION_LOCALE_SETTINGS,
-            "Acessibilidade" to Settings.ACTION_ACCESSIBILITY_SETTINGS,
-            "Exibição (tema escuro)" to Settings.ACTION_DISPLAY_SETTINGS,
-        ).forEach { (label, action) ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { context.startActivity(Intent(action)) }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(label, color = Palette.Text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Text("›", color = Palette.Muted, fontSize = 22.sp)
-            }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            first()
+            second()
         }
     }
 }

@@ -5,7 +5,13 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -92,8 +99,9 @@ object Logcat {
     }
 }
 
+/** [tabletop]: the log list goes above the hinge and the controls below it; [bottom] is the room under the controls. */
 @Composable
-fun LogcatPage(canRead: Boolean, modifier: Modifier = Modifier) {
+fun LogcatPage(canRead: Boolean, modifier: Modifier = Modifier, tabletop: Panes.Tabletop? = null, bottom: Dp = 0.dp) {
     val context = LocalContext.current
     val lines = remember { mutableStateListOf<LogLine>() }
     var app by remember { mutableStateOf<App?>(null) } // null: every app
@@ -121,7 +129,7 @@ fun LogcatPage(canRead: Boolean, modifier: Modifier = Modifier) {
         if (running && shown.isNotEmpty()) listState.scrollToItem(shown.lastIndex)
     }
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val controls: @Composable () -> Unit = {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(
                 selected = app != null,
@@ -154,11 +162,11 @@ fun LogcatPage(canRead: Boolean, modifier: Modifier = Modifier) {
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
         )
-
+    }
+    val logList: @Composable (Modifier) -> Unit = { listModifier ->
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .weight(1f)
+            modifier = listModifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color.Black.copy(alpha = 0.35f)),
@@ -182,7 +190,8 @@ fun LogcatPage(canRead: Boolean, modifier: Modifier = Modifier) {
                 }
             }
         }
-
+    }
+    val actions: @Composable () -> Unit = {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { lines.clear() }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) { Text("Limpar") }
             OutlinedButton(
@@ -196,6 +205,35 @@ fun LogcatPage(canRead: Boolean, modifier: Modifier = Modifier) {
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.weight(1f),
             ) { Text("Compartilhar") }
+        }
+    }
+
+    if (tabletop != null) {
+        Column(modifier) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(tabletop.heroHeight)
+                    .statusBarsPadding()
+                    .padding(vertical = 8.dp),
+            ) { logList(Modifier.fillMaxSize()) }
+            Spacer(Modifier.height(tabletop.gap))
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 12.dp, bottom = bottom),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                controls()
+                actions()
+            }
+        }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            controls()
+            logList(Modifier.weight(1f))
+            actions()
         }
     }
 
